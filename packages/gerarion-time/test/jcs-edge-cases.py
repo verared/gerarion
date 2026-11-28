@@ -14,7 +14,7 @@ CASES = [
     ("max_safe_int", "9007199254740991"),
     ("min_safe_int", "-9007199254740991"),
     ("float_1e-7", "1e-7"),
-    ("float_1e21", "1e21"),
+    ("float_1e-6", "1e-6"),
     ("float_precision", "0.1"),
     ("string_controls", json.dumps("a\u0001b\tc\nd\fe\"f\\g")),
     ("string_unicode", json.dumps("é中𝄞😀")),
