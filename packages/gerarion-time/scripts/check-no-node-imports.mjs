@@ -32,12 +32,22 @@ function scan(file, text) {
     if (ts.isExternalModuleReference(node)) check(node.expression);
     if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
         (ts.isIdentifier(node.expression) && node.expression.text === "require"))) check(node.arguments[0]);
-    if (ts.isIdentifier(node) && node.text === "require" &&
+    const propertyName = node.parent && (ts.isPropertySignature(node.parent) || ts.isPropertyAssignment(node.parent) ||
+      ts.isPropertyAccessExpression(node.parent) || ts.isPropertyDeclaration(node.parent) || ts.isMethodSignature(node.parent)) && node.parent.name === node;
+    if (ts.isIdentifier(node) && node.text === "require" && !propertyName &&
         !(ts.isCallExpression(node.parent) && node.parent.expression === node)) {
       failures.push(`${file}: indirect require cannot be audited`);
     }
     if (ts.isCallExpression(node) && ts.isElementAccessExpression(node.expression) &&
         ts.isStringLiteralLike(node.expression.argumentExpression) && node.expression.argumentExpression.text === "require") {
+      failures.push(`${file}: indirect require cannot be audited`);
+    }
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "require") {
+      failures.push(`${file}: indirect require cannot be audited`);
+    }
+    if ((ts.isPropertyAccessExpression(node) && node.name.text === "require" ||
+         ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && node.argumentExpression.text === "require") &&
+        ts.isIdentifier(node.expression) && ["module", "globalThis"].includes(node.expression.text)) {
       failures.push(`${file}: indirect require cannot be audited`);
     }
     ts.forEachChild(node, visit);

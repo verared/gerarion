@@ -12,6 +12,9 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SMOKE = path.join(HERE, "..", ".smoke");
+const args = process.argv.slice(2);
+if (args.length && (args.length !== 2 || args[0] !== "--package-root")) throw new Error("usage: smoke-workers-driver.mjs [--package-root DIR]");
+const installed = args[1] ? path.resolve(args[1]) : null;
 
 mkdirSync(SMOKE, { recursive: true });
 const bundle = path.join(SMOKE, "worker.bundle.mjs");
@@ -22,6 +25,10 @@ await build({
   platform: "neutral",
   outfile: bundle,
   logLevel: "silent",
+  plugins: installed ? [{ name: "installed-tarball", setup(builder) {
+    builder.onResolve({ filter: /^\.\.\/dist\/index\.js$/ }, ({ importer }) =>
+      importer === path.join(HERE, "smoke-workers.mjs") ? { path: path.join(installed, "dist/index.js") } : undefined);
+  } }] : [],
 });
 
 const mf = new Miniflare({
@@ -34,12 +41,12 @@ const mf = new Miniflare({
 try {
   const res = await mf.dispatchFetch("http://localhost/verify");
   const body = await res.json();
-  if (res.status !== 200 || !body.ok || body.verdict !== "sealed") {
+    if (res.status !== 200 || !body.ok || body.verdict !== "sealed" || !body.anchoredVerified) {
     console.error("smoke Workers FALLÓ:", body);
     process.exitCode = 1;
   } else {
     console.log(
-      `smoke Workers OK (workerd sin nodejs_compat): ${body.verdict} — ${body.reason}`,
+      `smoke Workers OK (workerd sin nodejs_compat): ${body.verdict} + anchored — ${body.reason}`,
     );
   }
 } finally {
