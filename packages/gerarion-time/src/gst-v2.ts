@@ -7,7 +7,7 @@
  * carga perezosa de `@noble/post-quantum`. Fail-closed: si el backend
  * ML-DSA no está disponible, el veredicto es `unsupported`, jamás `sealed`.
  *
- * Contrato `sealed` (alineado con `gst/v2.py`, nivel crypto + identidad):
+ * Contrato `sealed` offline (no incluye KeyRegistry histórico ni ReplayStore):
  * - política EXPLÍCITA de emisores autorizados (`trustedIssuers`); sin ella
  *   o sin coincidencia exacta de llaves → `invalid` (fail-closed);
  * - coherencia temporal interna ts/ins/nanos/scale verificada con el núcleo
@@ -17,7 +17,8 @@
  * - `event_hash` exactamente igual al digest esperado;
  * - tamaño del sobre medido en BYTES UTF-8 reales (límite 64 KiB por defecto).
  */
-import { jcsSerialize } from "./jcs.js";
+import { jcsSerialize, JcsError, JSON_MAX_BYTES, JSON_MAX_DEPTH } from "./jcs.js";
+import { readJsonInput, JsonInputError } from "./json-input.js";
 import {
   parse as gusParse,
   canonicalOf,
@@ -26,13 +27,15 @@ import {
   NANOS_MAX,
 } from "./core.mjs";
 
-export const GST_V2_DOMAIN: Uint8Array = new Uint8Array(
+const SIGNING_DOMAIN: Uint8Array = new Uint8Array(
   /* "GUS3-GST-V2\x00" */
   [0x47, 0x55, 0x53, 0x33, 0x2d, 0x47, 0x53, 0x54, 0x2d, 0x56, 0x32, 0x00],
 );
+export const GST_V2_DOMAIN = SIGNING_DOMAIN.slice();
 
 /** Límite explícito de tamaño del sobre (bytes UTF-8); configurable. */
 export const GST_V2_MAX_BYTES_DEFAULT = 64 * 1024;
+export const GST_V2_MAX_DEPTH_DEFAULT = 32;
 
 /** Forma exigida del digest del artefacto: sha256:<hex64> o sha512:<hex128>. */
 const EVENT_HASH_RE = /^(?:sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$/;
@@ -43,6 +46,9 @@ export interface GstV2Result {
   verdict: GstV2Verdict;
   /** true SOLO con política de emisor autorizada + firmas híbridas válidas. */
   sealed: boolean;
+  anchored: false;
+  overall_trusted: false;
+  clock_state: "UNKNOWN";
   /** Código de error estructurado (p. ej. UNAUTHORIZED_ISSUER). */
   code: string;
   reason: string;
@@ -67,6 +73,8 @@ export interface GstV2VerifyOptions {
   trustedIssuers?: Record<string, TrustedIssuerKeys>;
   /** Límite de tamaño del sobre en bytes UTF-8 (por defecto 64 KiB). */
   maxBytes?: number;
+  /** Container nesting limit (default 32, hard ceiling 64). */
+  maxDepth?: number;
 }
 
 function str(v: unknown): string {
@@ -85,6 +93,7 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 }
 
 function hexToBytes(hex: string): Uint8Array {
+  if (!hex.length || hex.length % 2 || /[^0-9a-f]/i.test(hex)) throw new JsonInputError("INVALID_ENCODING", "expected strict hexadecimal bytes");
   const out = new Uint8Array(hex.length / 2);
   for (let i = 0; i < out.length; i++) {
     out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
@@ -143,7 +152,13 @@ async function loadMlDsa(): Promise<MlDsaModule | null> {
 }
 
 function invalid(code: string, reason: string): GstV2Result {
-  return { verdict: "invalid", sealed: false, code, reason };
+  return { verdict: "invalid", sealed: false, anchored: false, overall_trusted: false, clock_state: "UNKNOWN", code, reason };
+}
+
+function own(obj: object, key: string): unknown {
+  const d = Object.getOwnPropertyDescriptor(obj, key);
+  if (d && !("value" in d)) throw new JcsError("accessors are not supported");
+  return d?.value;
 }
 
 /**
@@ -204,20 +219,39 @@ export async function verifyGstV2Offline(
   expectedEventHash: string,
   options: GstV2VerifyOptions | number = {},
 ): Promise<GstV2Result> {
+  try {
+    return await verifyOffline(envelope, expectedEventHash, options);
+  } catch (error) {
+    try {
+      if (error instanceof JcsError || error instanceof JsonInputError) {
+        const code = error.code;
+        const reason = error.message;
+        if (typeof code === "string" && /^[A-Z_]{1,64}$/.test(code) &&
+            typeof reason === "string" && reason.length > 0 && reason.length <= 256) return invalid(code, reason);
+      }
+    } catch { /* even a hostile thrown Proxy cannot escape this boundary */ }
+    return invalid("INVALID_ENVELOPE", "unreadable or malformed input/backend failure");
+  }
+}
+
+async function verifyOffline(
+  input: unknown, expectedEventHash: string, options: GstV2VerifyOptions | number,
+): Promise<GstV2Result> {
   const opts: GstV2VerifyOptions =
     typeof options === "number" ? { maxBytes: options } : options;
-  const maxBytes = opts.maxBytes ?? GST_V2_MAX_BYTES_DEFAULT;
+  if (!isPlainObject(opts)) return invalid("INVALID_OPTIONS", "options must be a plain object or byte limit");
+  const byteOption = own(opts, "maxBytes");
+  const depthOption = own(opts, "maxDepth");
+  const maxBytes = byteOption === undefined ? GST_V2_MAX_BYTES_DEFAULT : byteOption;
+  const maxDepth = depthOption === undefined ? GST_V2_MAX_DEPTH_DEFAULT : depthOption;
+  if (typeof maxBytes !== "number" || !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > JSON_MAX_BYTES ||
+      typeof maxDepth !== "number" || !Number.isSafeInteger(maxDepth) || maxDepth < 1 || maxDepth > JSON_MAX_DEPTH) {
+    return invalid("INVALID_OPTIONS", "byte/depth limits must be positive safe integers within hard ceilings (1 MiB / 64)");
+  }
+  const envelope = readJsonInput(input, maxBytes, maxDepth);
 
   if (!isPlainObject(envelope)) {
     return invalid("INVALID_ENVELOPE", "no es un objeto JSON");
-  }
-  // Tamaño real en BYTES UTF-8 (no en caracteres JS).
-  const rawBytes = new TextEncoder().encode(JSON.stringify(envelope)).byteLength;
-  if (rawBytes > maxBytes) {
-    return invalid(
-      "ENVELOPE_TOO_LARGE",
-      `supera ${maxBytes} bytes UTF-8 (medido: ${rawBytes})`,
-    );
   }
 
   const alg = str(envelope["alg"]);
@@ -225,18 +259,19 @@ export async function verifyGstV2Offline(
     return invalid("INVALID_ALG", "alg debe ser un híbrido HYBRID-ED25519-ML-DSA-*");
   }
 
-  for (const field of ["gst_version", "ts", "scale", "kid", "issuer", "policy_version"]) {
+  for (const field of ["gst_version", "ts", "scale", "kid", "issuer", "policy_version", "alg_classical", "kid_classical", "kid_pqc", "pub_classical", "pub_pqc"]) {
     if (typeof envelope[field] !== "string" || !(envelope[field] as string).length) {
       return invalid("SCHEMA_INVALID", `campo obligatorio ausente: ${field}`);
     }
   }
   const ins = envelope["ins"];
-  const insOk =
-    (typeof ins === "number" && Number.isInteger(ins)) ||
-    (typeof ins === "string" && /^-?\d+$/.test(ins)) ||
-    typeof ins === "bigint";
+  const insOk = typeof ins === "number" && Number.isSafeInteger(ins);
   if (!insOk) {
     return invalid("SCHEMA_INVALID", "ins debe ser un entero");
+  }
+  if (typeof envelope.seq !== "number" || !Number.isSafeInteger(envelope.seq) || envelope.seq < 0 ||
+      typeof envelope.nonce !== "string" || envelope.nonce.length !== 32 || !/^[0-9a-f]{32}$/.test(envelope.nonce)) {
+    return invalid("SCHEMA_INVALID", "seq must be a nonnegative safe integer and nonce exactly 16 lowercase hex bytes");
   }
   if (envelope["gst_version"] !== "2.0") {
     return invalid("VERSION_DOWNGRADE", "gst_version distinto de 2.0");
@@ -249,6 +284,13 @@ export async function verifyGstV2Offline(
   if (level === null) {
     return invalid("INVALID_ALG", "alg_pqc debe ser ML-DSA-44/65/87");
   }
+  if (envelope.alg_classical !== "ED25519" || alg !== `HYBRID-ED25519-${algPqc}`) {
+    return invalid("INVALID_ALG", "inconsistent hybrid algorithm descriptor");
+  }
+  const descriptorFields = new Set(["alg_classical", "alg_pqc", "kid_classical", "kid_pqc", "pub_classical", "pub_pqc"]);
+  if (Object.keys(envelope).some((k) => /^(?:alg|kid|pub)_/.test(k) && !descriptorFields.has(k))) {
+    return invalid("SCHEMA_INVALID", "unknown hybrid descriptor member");
+  }
 
   // Coherencia temporal interna (ts ⇔ ins ⇔ nanos), con el núcleo GUS/TCJ.
   const temporalError = checkTemporalCoherence(envelope);
@@ -257,17 +299,25 @@ export async function verifyGstV2Offline(
   }
 
   // Política EXPLÍCITA de emisores autorizados (fail-closed).
-  const trusted = opts.trustedIssuers;
-  if (!trusted || typeof trusted !== "object") {
+  const trusted = own(opts, "trustedIssuers");
+  if (!isPlainObject(trusted)) {
     return invalid(
       "MISSING_ISSUER_POLICY",
       "se exige trustedIssuers explícito; las llaves del sobre no bastan",
     );
   }
   const issuer = str(envelope["issuer"]);
-  const policy = trusted[issuer];
-  if (!policy) {
+  const rawPolicy = own(trusted, issuer);
+  if (!rawPolicy) {
     return invalid("UNAUTHORIZED_ISSUER", `emisor no autorizado: ${issuer}`);
+  }
+  const policy = readJsonInput(rawPolicy, JSON_MAX_BYTES, 8) as unknown as TrustedIssuerKeys;
+  if (!isPlainObject(policy) || typeof policy.ed25519 !== "string" || typeof policy.mldsa !== "string") {
+    return invalid("INVALID_OPTIONS", "issuer policy requires both authorized public keys");
+  }
+  if (policy.allowedMlDsaLevels !== undefined && (!Array.isArray(policy.allowedMlDsaLevels) ||
+      policy.allowedMlDsaLevels.some((alg) => typeof alg !== "string" || mlLevelOf(alg) === null))) {
+    return invalid("INVALID_OPTIONS", "allowedMlDsaLevels must be an array of supported ML-DSA algorithms");
   }
   const pubClassicalHex = str(envelope["pub_classical"]).toLowerCase();
   const pubPqcHex = str(envelope["pub_pqc"]).toLowerCase();
@@ -289,7 +339,7 @@ export async function verifyGstV2Offline(
 
   // Igualdad EXACTA del event_hash contra el digest esperado (no solo formato).
   const eventHash = str(envelope["event_hash"]);
-  if (!EVENT_HASH_RE.test(eventHash) || eventHash !== expectedEventHash) {
+  if (!EVENT_HASH_RE.test(eventHash) || (eventHash.length !== 71 && eventHash.length !== 135) || eventHash !== expectedEventHash) {
     return invalid(
       "EVENT_HASH_MISMATCH",
       "event_hash divergente del artefacto esperado",
@@ -307,6 +357,17 @@ export async function verifyGstV2Offline(
   if (!sigEd || !sigMl) {
     return invalid("MISSING_SIGS", "el modo híbrido exige el par ed25519+mldsa");
   }
+  if (sigs.alg !== alg) return invalid("SCHEMA_INVALID", "sigs.alg differs from the signed algorithm");
+  if (Object.keys(sigs).some((k) => k !== "alg" && k !== "sigs") ||
+      Object.keys(sigPair!).some((k) => k !== "ed25519" && k !== "mldsa")) {
+    return invalid("SCHEMA_INVALID", "unknown signature descriptor member");
+  }
+
+  const lengths = { "ML-DSA-44": [1312, 2420], "ML-DSA-65": [1952, 3309], "ML-DSA-87": [2592, 4627] } as const;
+  const [publicLength, signatureLength] = lengths[algPqc as keyof typeof lengths];
+  for (const [hex, length] of [[pubClassicalHex, 32], [pubPqcHex, publicLength], [sigEd, 64], [sigMl, signatureLength]] as const) {
+    if (hex.length !== length * 2 || /[^0-9a-f]/i.test(hex)) return invalid("INVALID_ENCODING", "invalid hexadecimal key/signature length or alphabet");
+  }
 
   const pubClassical = hexToBytes(pubClassicalHex);
   const pubPqc = hexToBytes(pubPqcHex);
@@ -316,9 +377,9 @@ export async function verifyGstV2Offline(
   // Bytes firmables exactos: dominio || JCS(payload sin sigs).
   const { sigs: _sigs, ...payload } = envelope;
   const body = new TextEncoder().encode(jcsSerialize(payload));
-  const message = new Uint8Array(GST_V2_DOMAIN.length + body.length);
-  message.set(GST_V2_DOMAIN, 0);
-  message.set(body, GST_V2_DOMAIN.length);
+  const message = new Uint8Array(SIGNING_DOMAIN.length + body.length);
+  message.set(SIGNING_DOMAIN, 0);
+  message.set(body, SIGNING_DOMAIN.length);
 
   // 1. Rama clásica: Ed25519 (WebCrypto) sobre los bytes canónicos.
   const edOk = await (async () => {
@@ -345,13 +406,15 @@ export async function verifyGstV2Offline(
   }
 
   // 2. Rama PQC: ML-DSA-44/65/87 (carga perezosa, fail-closed).
-  const pqc = await loadMlDsa();
+  let pqc;
+  try { pqc = await loadMlDsa(); }
+  catch { pqc = null; }
   if (!pqc) {
-    return { verdict: "unsupported", sealed: false, code: "ML_DSA_UNAVAILABLE", reason: "ml_dsa_unavailable" };
+    return { ...invalid("ML_DSA_UNAVAILABLE", "ml_dsa_unavailable"), verdict: "unsupported" };
   }
-  const mlOk = pqc[level].verify(sigMlBytes, message, pubPqc, {
-    context: ML_DSA_CTX,
-  });
+  let mlOk = false;
+  try { mlOk = pqc[level].verify(sigMlBytes, message, pubPqc, { context: ML_DSA_CTX }) === true; }
+  catch { /* malformed signatures are invalid, never an unhandled backend error */ }
   if (!mlOk) {
     return invalid("SIGNATURE_INVALID", "rama ML-DSA inválida");
   }
@@ -359,6 +422,9 @@ export async function verifyGstV2Offline(
   return {
     verdict: "sealed",
     sealed: true,
+    anchored: false,
+    overall_trusted: false,
+    clock_state: "UNKNOWN",
     code: "CRYPTO_OK",
     reason: "firma híbrida Ed25519 + ML-DSA verificada, emisor autorizado, coherencia temporal OK",
   };
