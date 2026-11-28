@@ -32,6 +32,14 @@ function scan(file, text) {
     if (ts.isExternalModuleReference(node)) check(node.expression);
     if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
         (ts.isIdentifier(node.expression) && node.expression.text === "require"))) check(node.arguments[0]);
+    if (ts.isIdentifier(node) && node.text === "require" &&
+        !(ts.isCallExpression(node.parent) && node.parent.expression === node)) {
+      failures.push(`${file}: indirect require cannot be audited`);
+    }
+    if (ts.isCallExpression(node) && ts.isElementAccessExpression(node.expression) &&
+        ts.isStringLiteralLike(node.expression.argumentExpression) && node.expression.argumentExpression.text === "require") {
+      failures.push(`${file}: indirect require cannot be audited`);
+    }
     ts.forEachChild(node, visit);
   };
   visit(source);

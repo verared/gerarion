@@ -83,7 +83,11 @@ test("hostile JSON/objects and options never escape the structured boundary", as
   let getterCalls = 0;
   const getter = { get ts() { getterCalls++; throw new Error("getter executed"); } };
   const hostileProxy = new Proxy({}, { ownKeys() { throw new Error("trap"); } });
-  const inputs = [null, [], 1n, cycle, getter, hostileProxy, Object.create({ contaminated: true }),
+  const forgedError = new Proxy({}, { ownKeys() { throw Object.create(JcsError.prototype); } });
+  const unreadableError = new Proxy({}, { ownKeys() {
+    throw new Proxy({}, { getPrototypeOf() { throw new Error("unreadable thrown value"); } });
+  } });
+  const inputs = [null, [], 1n, cycle, getter, hostileProxy, forgedError, unreadableError, Object.create({ contaminated: true }),
     new Uint8Array([0xc3, 0x28]), new Uint8Array([0xef, 0xbb, 0xbf, 0x7b, 0x7d]),
     '\ufeff{}', '{', '{"seq":0,"seq":1}', '{"seq":0,"\\u0073eq":1}',
     '{"x":"\\ud800"}', '{"\\udfff":0}', '{"n":1e400}',
@@ -104,6 +108,10 @@ test("hostile JSON/objects and options never escape the structured boundary", as
   denied(await verifyGstV2Offline(envelope, eventHash, { trustedIssuers: {
     [envelope.issuer]: { ...trustedIssuers[envelope.issuer], allowedMlDsaLevels: "ML-DSA-65" },
   } }));
+  const newlineHex = structuredClone(envelope);
+  newlineHex.sigs.sigs.ed25519 = newlineHex.sigs.sigs.ed25519.slice(0, -1) + "\n";
+  const badHex = await verifyGstV2Offline(newlineHex, eventHash, options);
+  denied(badHex); assert.equal(badHex.code, "INVALID_ENCODING");
 });
 
 test("byte and depth bounds are enforced at the boundary, not only after parsing", async () => {

@@ -36,6 +36,7 @@ test("purity rejects prefixed/unprefixed builtins, subpaths, reexports, require 
     'import "node:fs";', 'export * from "assert/strict";', 'import("crypto");',
     'const fs = require("fs/promises");', 'import("node:" + "fs");',
     'import x from "timers/promises";',
+    'const load = require; load("fs");', 'module.require("fs");', 'globalThis["require"]("fs");',
   ]) fixture({ "src/index.ts": source }, (r) => {
     assert.notEqual(r.status, 0, source); assert.match(r.stderr, /forbidden Node builtin|cannot be audited/);
   });

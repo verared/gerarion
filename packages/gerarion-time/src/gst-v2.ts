@@ -93,7 +93,7 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 }
 
 function hexToBytes(hex: string): Uint8Array {
-  if (hex.length % 2 || !/^[0-9a-f]+$/i.test(hex)) throw new JsonInputError("INVALID_ENCODING", "expected strict hexadecimal bytes");
+  if (!hex.length || hex.length % 2 || /[^0-9a-f]/i.test(hex)) throw new JsonInputError("INVALID_ENCODING", "expected strict hexadecimal bytes");
   const out = new Uint8Array(hex.length / 2);
   for (let i = 0; i < out.length; i++) {
     out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
@@ -223,7 +223,12 @@ export async function verifyGstV2Offline(
     return await verifyOffline(envelope, expectedEventHash, options);
   } catch (error) {
     try {
-      if (error instanceof JcsError || error instanceof JsonInputError) return invalid(error.code, error.message);
+      if (error instanceof JcsError || error instanceof JsonInputError) {
+        const code = error.code;
+        const reason = error.message;
+        if (typeof code === "string" && /^[A-Z_]{1,64}$/.test(code) &&
+            typeof reason === "string" && reason.length > 0 && reason.length <= 256) return invalid(code, reason);
+      }
     } catch { /* even a hostile thrown Proxy cannot escape this boundary */ }
     return invalid("INVALID_ENVELOPE", "unreadable or malformed input/backend failure");
   }
@@ -361,7 +366,7 @@ async function verifyOffline(
   const lengths = { "ML-DSA-44": [1312, 2420], "ML-DSA-65": [1952, 3309], "ML-DSA-87": [2592, 4627] } as const;
   const [publicLength, signatureLength] = lengths[algPqc as keyof typeof lengths];
   for (const [hex, length] of [[pubClassicalHex, 32], [pubPqcHex, publicLength], [sigEd, 64], [sigMl, signatureLength]] as const) {
-    if (hex.length !== length * 2 || !/^[0-9a-f]+$/i.test(hex)) return invalid("INVALID_ENCODING", "invalid hexadecimal key/signature length or alphabet");
+    if (hex.length !== length * 2 || /[^0-9a-f]/i.test(hex)) return invalid("INVALID_ENCODING", "invalid hexadecimal key/signature length or alphabet");
   }
 
   const pubClassical = hexToBytes(pubClassicalHex);
