@@ -1,6 +1,6 @@
 {
   "name": "@verared/gerarion-time",
-  "version": "0.1.0-alpha.1",
+  "version": "0.2.0-alpha.1",
   "description": "Núcleo temporal determinista de Gerarion (GUS/TCJ) y verificador offline de recibos GST v2, 100% Web-API puro (0 imports node:*).",
   "type": "module",
   "license": "Apache-2.0",
