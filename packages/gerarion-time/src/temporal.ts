@@ -11,8 +11,10 @@ function validatePolicy(policy: TemporalPolicy): void {
   plain(policy, "UNSUPPORTED_PROFILE");
   exactKeys(policy, ["id", "require", "bindingProfile", "witnessProfile", "allowedTableDigest", "allowedWitnessIds", "maxRadiusSeconds", "maxAnchorAgeSeconds"], "UNSUPPORTED_PROFILE");
   text(policy.id, "UNSUPPORTED_PROFILE");
-  if (!["sealed", "anchored"].includes(policy.require) || policy.bindingProfile !== "gst-v2-jcs-sha256/1" || policy.witnessProfile !== "gusroughtime-001" ||
-      typeof policy.allowedTableDigest !== "string" || policy.allowedTableDigest.length !== 71 || !/^sha256:[0-9a-f]{64}$/.test(policy.allowedTableDigest) ||
+  if (!["sealed", "anchored"].includes(policy.require)) fail("UNSUPPORTED_PROFILE");
+  if (policy.bindingProfile !== "gst-v2-jcs-sha256/1") fail("BINDING_PROFILE_UNSUPPORTED");
+  if (policy.witnessProfile !== "gusroughtime-001") fail("WITNESS_PROFILE_UNSUPPORTED");
+  if (typeof policy.allowedTableDigest !== "string" || policy.allowedTableDigest.length !== 71 || !/^sha256:[0-9a-f]{64}$/.test(policy.allowedTableDigest) ||
       !Number.isSafeInteger(policy.maxRadiusSeconds) || policy.maxRadiusSeconds < 0 ||
       (policy.maxAnchorAgeSeconds !== null && (!Number.isSafeInteger(policy.maxAnchorAgeSeconds) || policy.maxAnchorAgeSeconds < 0)) ||
       !Array.isArray(policy.allowedWitnessIds) || policy.allowedWitnessIds.length > 128 ||
@@ -50,7 +52,7 @@ function unpromoted(policyId: string, code: P2Code, reason: string, sealed: bool
   const base = { policyId, code, reason, replay: "not_checked" as const, anchored: false as const,
     overall_trusted: false as const, clock_state: "UNKNOWN" as const };
   if (sealed) return { ...base, verdict: "sealed", sealed: true, accepted };
-  const failure = code === "ML_DSA_UNAVAILABLE" || code === "UNSUPPORTED_PROFILE" ? "unsupported" :
+  const failure = code === "ML_DSA_UNAVAILABLE" || code === "UNSUPPORTED_PROFILE" || code === "BINDING_PROFILE_UNSUPPORTED" || code === "WITNESS_PROFILE_UNSUPPORTED" ? "unsupported" :
     code === "UNAVAILABLE" || code === "ABORTED" ? "unavailable" : "invalid";
   return { ...base, verdict: "unverified", sealed: false, accepted: false, failure };
 }
