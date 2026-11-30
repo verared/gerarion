@@ -46,8 +46,8 @@ jobs:
         run: npm run check:pure
       - name: Suite del paquete (paridad Python↔JS, negativos, JCS borde, tarball)
         run: npm test
-      - name: Smoke Node del paquete empaquetado
-        run: node test/smoke-entry.mjs
+      - name: Smoke Node del tarball instalado (sealed + anchored)
+        run: node test/smoke-tarball.mjs node
 
   deno:
     # Smoke de verificación real en Deno (Web-API puro, sin nodejs_compat).
@@ -65,8 +65,8 @@ jobs:
         run: |
           npm ci
           npm run build
-      - name: Smoke Deno (verificación GST v2 real)
-        run: deno run --allow-read test/smoke-entry.mjs
+      - name: Smoke Deno del tarball instalado (sealed + anchored)
+        run: node test/smoke-tarball.mjs deno
 
   workers:
     # Smoke de verificación real en Cloudflare Workers (workerd) SIN
@@ -84,5 +84,5 @@ jobs:
         run: |
           npm ci
           npm run build
-      - name: Smoke Workers (miniflare/workerd sin nodejs_compat)
-        run: node test/smoke-workers-driver.mjs
+      - name: Smoke Workers del tarball instalado (sealed + anchored, sin nodejs_compat)
+        run: node test/smoke-tarball.mjs workers

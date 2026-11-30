@@ -37,6 +37,7 @@ test("purity rejects prefixed/unprefixed builtins, subpaths, reexports, require 
     'const fs = require("fs/promises");', 'import("node:" + "fs");',
     'import x from "timers/promises";',
     'const load = require; load("fs");', 'module.require("fs");', 'globalThis["require"]("fs");',
+    'const load = module.require; load("fs");', 'const load = globalThis["require"]; load("fs");',
   ]) fixture({ "src/index.ts": source }, (r) => {
     assert.notEqual(r.status, 0, source); assert.match(r.stderr, /forbidden Node builtin|cannot be audited/);
   });
@@ -58,5 +59,7 @@ test("purity inspects transitive dynamic imports and excludes tooling only", () 
     "node_modules/dep/index.js": 'export { homedir } from "os";',
   }, (r) => { assert.notEqual(r.status, 0); assert.match(r.stderr, /forbidden Node builtin.*os/); });
   fixture({ "dist/index.js": 'export const ok = () => crypto.subtle;', "scripts/build.mjs": 'import "node:fs";' },
+    (r) => { assert.equal(r.status, 0, r.stderr); });
+  fixture({ "src/index.ts": 'interface Policy { require: "anchored" }; export const p: Policy = { require: "anchored" }; p.require;' },
     (r) => { assert.equal(r.status, 0, r.stderr); });
 });

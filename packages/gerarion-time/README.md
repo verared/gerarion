@@ -76,17 +76,92 @@ sin sidecar externo)))`, exactamente 32 bytes. No es el mensaje de firma GST,
 que sigue excluyendo `sigs`. El documento incluye esquema, límites, diferencias
 defensivas frente al validador Python e inventario de códigos de error.
 
+## P2-B: anclaje offline y puente TCJ ↔ UTC
+
+La nueva API de esta rama es separada del verificador anterior. La versión
+fuente sigue siendo `0.1.0-alpha.1`; este cambio no implica que un paquete ya
+publicado incluya P2-B ni publica una versión nueva.
+
+```ts
+import {
+  computeGstAnchorNonce, verifyTemporalReceiptV2,
+  unixToTcjChecked, tcjToUnixChecked,
+} from "@verared/gerarion-time";
+
+// gstBytes, artifactHash y witnessBytes son artefactos externos.
+// roots, table, trustedPolicy y evaluationTimeUtc son configuración/contexto
+// confiables del llamador, nunca claves/tabla/hora copiadas de la prueba.
+const expectedNonce = await computeGstAnchorNonce(gstBytes);
+const result = await verifyTemporalReceiptV2({
+  gstReceipt: gstBytes,
+  expectedEventHash: artifactHash,
+  anchorProof: witnessBytes,
+  expectedNonce,
+  trustedRoots: roots,
+  tcjTable: table,
+  policy: { ...trustedPolicy, require: "anchored" },
+  evaluationTimeUtc,
+});
+if (!result.accepted || result.verdict !== "anchored") {
+  throw new Error(`${result.code}: ${result.reason}`);
+}
+console.log(result.window.upper); // { seconds: bigint, nanos: number }
+
+const converted = await unixToTcjChecked(
+  evaluationTimeUtc, table, trustedPolicy.allowedTableDigest,
+);
+if (converted.ok) {
+  const inverse = await tcjToUnixChecked(
+    converted.value, table, trustedPolicy.allowedTableDigest,
+  );
+  console.log(inverse);
+}
+```
+
+`IssuerRoot` autoriza `(issuer,kid)` y ambas claves híbridas. `WitnessRoot`
+autoriza un ID y una clave Ed25519 externa. Cada registro declara
+`validFrom`, `validUntil`, `revokedAt` como `{seconds: bigint,nanos:number}`
+o null explícito. No hay raíces ni tabla por defecto. El digest independiente
+de la tabla debe coincidir con sus bytes canónicos, además del campo `digest`.
+
+`computeGstAnchorNonce` valida estructura/coherencia y calcula el compromiso:
+no autentica claves ni firmas por sí solo. Un recibo malformado rechaza con
+`P2Error` y código; la API temporal y las conversiones devuelven resultados
+estructurados ante datos hostiles. El puerto TypeScript `WitnessTransport`
+solo declara `obtain({nonce,signal})`; no implementa transporte ni se invoca
+dentro de la verificación offline.
+
+- `unverified`: GST/registro inválido o backend/perfil no soportado; nunca éxito.
+- `sealed`: firmas y registro GST válidos; `overall_trusted:false`, reloj UNKNOWN.
+  Sin ancla, solo se acepta si la política pide sealed. Si pide anchored,
+  devuelve `ANCHOR_REQUIRED`, `accepted:false`.
+- `anchored`: ancla, binding, raíces, vigencias, tabla y política verificados;
+  `overall_trusted:true`, reloj VERIFIED **del testigo**, no del reloj local,
+  y `source:"witness-window"`. Una ancla inválida suministrada se rechaza
+  también bajo `require:"sealed"`; no hay degradación silenciosa.
+
+El horizonte de la tabla es inclusivo con nanos cero; +1 ns o un segundo
+posterior se rechaza como `TABLE_EXTRAPOLATED`. No se inventan etiquetas
+Unix para huecos de intercalares (`UTC_GAP`), ni se acepta smear. El formato
+canónico de tabla, reglas de vigencia, incertidumbre y frescura se definen
+en el [perfil formal](../../docs/en/profiles/gst-v2-jcs-sha256-1.md#8-digest-pinned-tcj-table).
+
+**Límite honesto:** anchored solo prueba una cota superior de existencia bajo
+la política elegida; no prueba veracidad del contenido, autoría humana, fecha
+mínima de creación, última versión ni honestidad del reloj del testigo. No hay
+quorum multi-testigo ni protocolo UDP Roughtime completo. Todas las ramas de
+P2-B mantienen `replay:"not_checked"`: la admisión atómica sigue fuera del
+verificador. Las coordenadas bigint del resultado requieren codificación
+explícita si una aplicación quiere serializarlas como JSON.
+
 ## Honest Limits
 
 - **Experimental**: versión `0.1.0-alpha.1`, sujeta a cambios sin aviso.
 - **ML-DSA sin auditoría independiente**: la rama post-cuántica usa
   `@noble/post-quantum`, que no ha sido auditada por terceros.
-- **Sin anclas externas**: `0.1.0-alpha.1` cubre verificación offline
-  (`sealed`). Los testigos/anclaje GTS en red (raíz de testigo verificada,
-  política de anclaje, tabla TCJ fijada) quedan para **P2-B**: un recibo sin
-  ancla externa verificada JAMÁS devuelve `anchored`.
-- **Sin puente TCJ ↔ UTC** en este paquete: P2-A no verifica testigos,
-  no emite nonces/anclas y nunca eleva UNKNOWN a VERIFIED.
+- **API legacy intacta**: `verifyGstV2Offline` sigue devolviendo solo sealed /
+  invalid / unsupported y nunca eleva UNKNOWN a VERIFIED. P2-B es una API
+  separada que consume pruebas externas; no emite GST ni obtiene testigos.
 - **Admisión anti-replay atómica**: responsabilidad del host. Este contrato
   es puro y sin estado mutable oculto; la deduplicación de nonces/seq
   (p. ej. contra un `ReplayStore` transaccional) debe implementarla el
@@ -101,6 +176,10 @@ defensivas frente al validador Python e inventario de códigos de error.
 incluido el import dinámico ML-DSA: builtins Node con o sin `node:` provocan
 salida no cero. Los tests verifican también el tarball instalado y sus tipos
 reales con `tsc --noEmit`; los drivers de tooling pueden usar Node.
+
+Los smokes `node test/smoke-tarball.mjs node|deno|workers` consumen el tarball
+instalado y prueban sealed y anchored. El workflow ejecuta los tres modos;
+Workers no usa `nodejs_compat`. Un Deno ausente localmente se reporta omitido.
 
 ## Licencia
 
