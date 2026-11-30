@@ -6,11 +6,12 @@ recibos GST v2, empaquetado para npm. **100% Web-API puro**: cero imports
 Node 24; `@noble/post-quantum@0.7.1` requiere Node >= 20.19), Deno y
 Cloudflare Workers (workerd sin `nodejs_compat`).
 
-**Estado: `0.2.0-alpha.1` (experimental, prerelease con `--tag next`).** Sin
-a auditoría independiente; no usar en producción sin revisar los Honest
-Limits. El corte `0.2.0-alpha.1` añade P2-B (anclaje offline + puente
-TCJ ↔ UTC) sobre el núcleo estable de `0.1.0-alpha.1`; se publica vía
-OIDC/provenance solo tras el tag humano `gerarion-time-v0.2.0-alpha.1`.
+**Estado: `0.2.0` (estable dentro de 0.x, publicado con `--tag latest`).** El
+corte `0.2.0` incluye P2-B (anclaje offline + puente TCJ ↔ UTC) sobre el núcleo
+de `0.1.0-alpha.1`; se publica vía OIDC/provenance solo tras el tag humano
+`gerarion-time-v0.2.0`. **Estable no implica auditoría criptográfica externa
+ni promesa de compatibilidad 1.x**: sin auditoría independiente, revisar los
+Honest Limits antes de usar en producción.
 
 ## Instalación
 
@@ -81,9 +82,9 @@ defensivas frente al validador Python e inventario de códigos de error.
 
 ## P2-B: anclaje offline y puente TCJ ↔ UTC
 
-La API de P2-B es separada del verificador anterior. Este corte prerelease
-`0.2.0-alpha.1` es el primero que incluye P2-B en el paquete publicado; la
-versión `0.1.0-alpha.1` publicada con anterioridad no la incluye.
+La API de P2-B es separada del verificador anterior. El corte `0.2.0` es el
+primer release estable que incluye P2-B; las versiones `0.1.0-alpha.1`
+(`latest` histórico) y `0.2.0-alpha.1` (`next`) no son el release estable.
 
 ```ts
 import {
@@ -159,7 +160,8 @@ explícita si una aplicación quiere serializarlas como JSON.
 
 ## Honest Limits
 
-- **Experimental**: versión `0.2.0-alpha.1`, sujeta a cambios sin aviso.
+- **0.x estable sin auditoría externa**: versión `0.2.0`; "estable" no
+  significa auditado criptográficamente ni cubierto por una promesa 1.x.
 - **ML-DSA sin auditoría independiente**: la rama post-cuántica usa
   `@noble/post-quantum`, que no ha sido auditada por terceros.
 - **API legacy intacta**: `verifyGstV2Offline` sigue devolviendo solo sealed /

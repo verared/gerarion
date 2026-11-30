@@ -28,7 +28,7 @@ async function verifyProof(
 ): Promise<{ witnessId: string; window: TcjWindow }> {
   const proof = plain(readJsonInput(input, 65536, 8), "INVALID_ANCHOR");
   exactKeys(proof, ["type", "midpoint_rfc3339", "radius_s", "pubkey_b64", "signed_b64", "sig_b64"], "INVALID_ANCHOR");
-  if (proof.type !== "gusroughtime-001") return fail("UNSUPPORTED_PROFILE");
+  if (proof.type !== "gusroughtime-001") return fail("WITNESS_PROFILE_UNSUPPORTED");
   const midpoint = proof.midpoint_rfc3339;
   const radius = proof.radius_s;
   if (typeof midpoint !== "string" || midpoint.length !== 20 || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(midpoint)) return fail("INVALID_ANCHOR");
