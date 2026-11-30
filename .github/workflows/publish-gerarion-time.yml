@@ -82,7 +82,25 @@ jobs:
       - name: Empaquetar tarball verificado
         run: npm pack --pack-destination /tmp
 
+      # Idempotencia del publish: si la versión ya existe en el registry (p. ej.
+      # re-run manual del job o tag re-ejecutado), no se reintenta el PUT y el
+      # job termina en success. La comprobación es contra el registry, no contra
+      # github.run_attempt, para cubrir también re-runs manuales.
+      - name: Comprobar si la versión ya está publicada en npm
+        id: registro
+        working-directory: packages/gerarion-time
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          if npm view "@verared/gerarion-time@$VERSION" version --json >/dev/null 2>&1; then
+            echo "ya_publicado=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::@verared/gerarion-time@$VERSION ya existe en registry.npmjs.org — versión ya publicada, skip del publish"
+          else
+            echo "ya_publicado=false" >> "$GITHUB_OUTPUT"
+            echo "@verared/gerarion-time@$VERSION no está en el registry; se procederá a publicar"
+          fi
+
       - name: Publicar en npmjs.com con provenance
+        if: steps.registro.outputs.ya_publicado != 'true'
         run: |
           VERSION="$(node -p "require('./package.json').version")"
           case "$VERSION" in
