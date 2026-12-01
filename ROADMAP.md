@@ -19,6 +19,31 @@
 
 ## Evolution Horizons (No Committed Dates)
 
+### Published npm temporal adapter v0.2.0 and next design horizon
+
+- [x] `@verared/gerarion-time@0.2.0` is published on the public npm registry;
+  its exact version and integrity metadata were checked on 2026-12-01. The
+  release branch was merged via PR #43 (`b8ad0f5`). This package version is
+  distinct from the root GUS/core and satellite release versions.
+- [x] Together with the eight `@verared/*@0.2.0` stack packages, all nine npm
+  ecosystem packages are available. The opt-in temporal specification draft was
+  merged separately via specification PR #5 (`24a67c2`); it is not a normative
+  approval or an independent external security audit.
+- [x] Root-export offline GST v2 verification preserves hybrid Ed25519 + ML-DSA,
+  complete-receipt JCS nonce binding, pinned TCJ conversion and the separate
+  `sealed`/`anchored` verdicts. Replay remains `not_checked` in the portable
+  diagnostic; hosts own atomic admission and authorization.
+- [ ] v0.3 design: optional SLH-DSA agility and independently operated k-of-n
+  witnesses with explicit window intersection, key lifecycle and transport
+  budgets. No implementation or breaking wire change is authorized by this list.
+- [ ] Upstream development-tool advisory closure: registry `miniflare@latest`
+  is still `4.20260730.0` as checked on 2026-12-01, matching the installed stable
+  line and pinning vulnerable sharp/undici/ws transitive dependencies. Current
+  `npm audit` reports **four high** affected package nodes (including miniflare),
+  rather than the previously reported three. No newer stable fix was identified;
+  no beta, forced downgrade or dependency override was installed. Workers must
+  remain passing before a future tool update. Production-only audit is separate.
+
 - **Short term (consolidation & real-world adoption):** Practical integration of
   `gt-core`, `gt-gst`, and `gt-gts` into real applications (web services, APIs,
   auditable event logs), smoother ergonomics for consuming standalone
